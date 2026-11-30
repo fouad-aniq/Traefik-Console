@@ -1,0 +1,20 @@
+http:
+  routers:
+    console-observation:
+      entryPoints: [management]
+      rule: PathPrefix(`/api`)
+      service: api@internal
+    # Reaches Console on its first start. Console then creates its own managed "console" service
+    # and route (edit them in the app); this one stays as a fallback at the lowest priority.
+    console-bootstrap:
+      entryPoints: [websecure]
+      # One Host() per CONSOLE_HOST address (several are separated by commas).
+      rule: '{{ range $i, $h := splitList "," (env "CONSOLE_HOST") }}{{ if $i }} || {{ end }}Host(`{{ trim $h }}`){{ end }}'
+      service: console-bootstrap
+      priority: 1
+      tls: {}
+  services:
+    console-bootstrap:
+      loadBalancer:
+        servers:
+          - url: http://console:8081

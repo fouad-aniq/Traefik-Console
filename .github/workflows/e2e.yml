@@ -1,0 +1,58 @@
+name: Deploy bundles (end to end)
+
+# Runs every deploy/ Compose file the way the README tells users to, on a fresh machine,
+# and uses Console through it (tests/e2e/deploy_e2e.py). A release is published only
+# after this passes; every night it also checks the latest published release bundle.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Test a published release bundle instead of this commit (a tag, or 'latest')"
+        required: false
+  schedule:
+    - cron: "17 4 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  this-commit:
+    name: Bundles with this commit's image
+    if: github.event_name != 'schedule' && !inputs.release
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the Console image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: traefik-console:e2e
+          cache-from: type=gha,scope=e2e
+          cache-to: type=gha,scope=e2e,mode=max
+      - name: Run every bundle
+        run: python3 tests/e2e/deploy_e2e.py --image traefik-console:e2e
+
+  published:
+    name: Published release bundle
+    if: github.event_name == 'schedule' || inputs.release
+    runs-on: ${{ vars.RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run every bundle from the release, unchanged
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tests/e2e/deploy_e2e.py --release "${{ inputs.release || 'latest' }}"
